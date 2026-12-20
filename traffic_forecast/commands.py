@@ -56,5 +56,24 @@ def prepare(root: Path, example: Path | None, overrides: tuple[str, ...]) -> Non
         click.echo(f"Example: {root / example}")
 
 
+@main.command()
+@click.option(
+    "--model",
+    type=click.Choice(["all", "persistence", "temporal", "graph"]),
+    default="all",
+    show_default=True,
+)
+@click.argument("overrides", nargs=-1)
+@click.pass_obj
+def train(root: Path, model: str, overrides: tuple[str, ...]) -> None:
+    """Train, evaluate and log forecasts using Hydra key=value overrides."""
+    from traffic_forecast.training import train_models
+
+    config = compose_config(overrides)
+    archive = ensure_dataset(root, config.data)
+    results = train_models(root, archive, config, model)
+    click.echo(f"Results: {results}")
+
+
 if __name__ == "__main__":
     main()

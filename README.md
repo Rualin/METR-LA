@@ -42,7 +42,42 @@
 
 ## Setup
 
+Команды выполняются из корня клона. Нужны Git, Python 3.12 и [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
 ```bash
-uv sync --locked
-uv run --no-sync traffic-forecast prepare --example artifacts/example.csv
+uv sync --locked --extra train --extra cpu
+uv run --no-sync pre-commit install
+uv run --no-sync pre-commit run --all-files
 ```
+
+Для обучения на NVIDIA в Windows или Linux выберите сборку PyTorch для CUDA 12.6. Hydra позволяет явно задать `train.accelerator=cpu` или `train.accelerator=gpu`. По умолчанию Lightning выбирает устройство автоматически. [PyTorch в uv](https://docs.astral.sh/uv/guides/integration/pytorch/)
+
+```bash
+uv sync --locked --extra train --extra cuda
+```
+
+Для CLI-инференса достаточно `uv sync --locked --no-dev` и папки с экспортированной моделью. В среде обучения закреплены прямые и транзитивные зависимости в `uv.lock`.
+
+Архив версионируется через DVC. `prepare`, `train` и `infer` при отсутствии локального файла вызывают `dvc pull`. При первом запуске из нового клона с пустым хранилищем пакет скачивает архив, проверяет SHA-256, добавляет его в кэш и размещает в локальном DVC-хранилище `.dvc-storage/`. В Git хранится указатель `data/metr-la.zip.dvc`. [Команда DVC pull](https://dvc.org/doc/command-reference/pull)
+
+## Train
+
+Запустите MLflow Tracking в отдельном терминале. Адрес `http://127.0.0.1:8080` уже задан в конфигурации.
+
+```bash
+uv run --no-sync mlflow server --host 127.0.0.1 --port 8080 --backend-store-uri sqlite:///mlflow.db --artifacts-destination ./mlartifacts
+```
+
+Затем из корня проекта запустите весь эксперимент или отдельный метод.
+
+```bash
+uv run --no-sync traffic-forecast prepare
+uv run --no-sync traffic-forecast train
+uv run --no-sync traffic-forecast train --model persistence
+uv run --no-sync traffic-forecast train --model temporal train.max_epochs=10
+uv run --no-sync traffic-forecast train --model graph train.accelerator=gpu
+```
+
+`train` без флагов оценивает persistence, обучает временную и графовую модели и сравнивает их на валидации и тесте. Конфиги данных, модели, обучения и инференса входят в устанавливаемый пакет. Переопределения Hydra передаются как `группа.параметр=значение`. [Hydra](https://hydra.cc/docs/intro/)
+
+Лучшие контрольные точки сохраняются в `artifacts/temporal.ckpt` и `artifacts/graph.ckpt`. Каждый общий запуск пишет отдельную папку `plots/<время запуска>/` с итоговым CSV, журналами эпох, конфигурацией, версией кода и тремя графиками. Графики показывают тренировочную потерю, валидационную потерю и валидационную MAE в милях в час. MLflow получает метрики, параметры, Git commit ID и графики. [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/)
