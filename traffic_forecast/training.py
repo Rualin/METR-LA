@@ -10,7 +10,11 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import torch
 from lightning.pytorch import Trainer, seed_everything
-from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
+from lightning.pytorch.callbacks import (
+    EarlyStopping,
+    LearningRateMonitor,
+    ModelCheckpoint,
+)
 from lightning.pytorch.loggers import CSVLogger, MLFlowLogger
 from matplotlib.figure import Figure
 from omegaconf import OmegaConf
@@ -22,7 +26,6 @@ from traffic_forecast.models import ForecastModule, load_forecaster
 
 LEARNED_MODELS = ("temporal", "graph")
 MODEL_ORDER = ("persistence", *LEARNED_MODELS)
-EVALUATION_SPLITS = ("validation", "test")
 PLOT_METRICS = {
     "train_loss": "Training loss (standardized MAE)",
     "val_loss": "Validation loss (standardized MAE)",
@@ -30,11 +33,12 @@ PLOT_METRICS = {
 }
 
 
-def evaluate(
-    dataset: Dataset, windows: Windows, predictor, batch_size: int
-) -> dict[str, float]:
+def evaluate(dataset: Dataset, windows: Windows, predictor, config) -> dict[str, float]:
     spec = dataset.spec
     errors = ForecastErrors(spec.horizon_steps)
+    slow_count = 0
+    slow_absolute_error = 0.0
+    batch_size = config.batch_size
     offsets = np.arange(spec.history_steps + spec.horizon_steps)
     for start in range(0, len(windows), batch_size):
         indices = (
@@ -43,8 +47,21 @@ def evaluate(
         history = indices[:, : spec.history_steps]
         target = windows.speeds[indices[:, spec.history_steps :]]
         predictions = predictor(windows, history)
-        errors.update(predictions, target, np.isfinite(target) & (target > 0))
-    return errors.summarize(spec.interval_minutes)
+        mask = np.isfinite(target) & (target > 0)
+        errors.update(predictions, target, mask)
+        slow = mask[:, -1] & (target[:, -1] < config.slow_speed_mph)
+        slow_count += np.count_nonzero(slow)
+        slow_absolute_error += np.abs(
+            predictions[:, -1][slow] - target[:, -1][slow]
+        ).sum(dtype=np.float64)
+    results = errors.summarize(spec.interval_minutes)
+    if slow_count:
+        horizon = spec.interval_minutes * spec.horizon_steps
+        limit = config.slow_speed_mph
+        results[f"mae_{horizon}min_below_{limit:g}_mph"] = (
+            slow_absolute_error / slow_count
+        )
+    return results
 
 
 def fit_model(
@@ -62,14 +79,21 @@ def fit_model(
         if variant == "graph"
         else np.eye(dataset.spec.sensor_count, dtype=np.float32)
     )
+    reverse = None
+    if variant == "graph" and config.model.bidirectional:
+        reverse = torch.from_numpy(dataset.reverse_adjacency)
     module = ForecastModule(
         dataset.spec,
         torch.from_numpy(adjacency),
         config.model.hidden_channels,
         config.model.first_kernel,
         settings.learning_rate,
+        reverse_adjacency=reverse,
+        lr_plateau_patience=settings.lr_plateau_patience,
+        lr_plateau_factor=settings.lr_plateau_factor,
+        min_learning_rate=settings.min_learning_rate,
     )
-    artifacts = root / "artifacts"
+    artifacts = root / settings.checkpoint_dir
     artifacts.mkdir(parents=True, exist_ok=True)
     csv_logger = CSVLogger(save_dir=run_dir, name=variant, version="history")
     with TemporaryDirectory(prefix=f"{variant}-", dir=artifacts) as temporary:
@@ -81,16 +105,20 @@ def fit_model(
             save_top_k=1,
             save_weights_only=True,
         )
+        callbacks = [
+            checkpoint,
+            EarlyStopping(monitor="val_mae", patience=settings.patience),
+            LearningRateMonitor(logging_interval="epoch"),
+        ]
         trainer = Trainer(
             accelerator=settings.accelerator,
             devices=1,
             max_epochs=settings.max_epochs,
             deterministic=True,
             logger=[csv_logger, logger],
-            callbacks=[
-                checkpoint,
-                EarlyStopping(monitor="val_mae", patience=settings.patience),
-            ],
+            callbacks=callbacks,
+            gradient_clip_val=settings.gradient_clip_val,
+            enable_progress_bar=settings.progress_bar,
             enable_model_summary=False,
             num_sanity_val_steps=0,
         )
@@ -151,6 +179,8 @@ def train_models(root: Path, archive: Path, config, selection: str) -> Path:
     ).strip()
     dataset = read_dataset(archive, config.data)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    if config.train.run_name:
+        stamp = f"{config.train.run_name}-{stamp}"
     run_dir = root / "plots" / stamp
     run_dir.mkdir(parents=True)
     (run_dir / "config.yaml").write_text(
@@ -189,10 +219,8 @@ def train_models(root: Path, archive: Path, config, selection: str) -> Path:
                 features = torch.from_numpy(windows.inputs[indices]).to(device)
                 return model.to_mph(model(features)).cpu().numpy()
 
-        for split in EVALUATION_SPLITS:
-            metrics = evaluate(
-                dataset, dataset.splits[split], predictor, config.train.batch_size
-            )
+        for split in config.train.evaluation_splits:
+            metrics = evaluate(dataset, dataset.splits[split], predictor, config.train)
             logger.log_metrics(
                 {f"final_{split}_{key}": value for key, value in metrics.items()}
             )

@@ -10,6 +10,7 @@ import numpy as np
 
 MISSING_SPEED = 0.0
 FEATURE_COUNT = 2
+SECONDS_PER_DAY = timedelta(days=1).total_seconds()
 TIMESTAMP_COLUMN = "timestamp"
 MODEL_INPUT = "features"
 MODEL_OUTPUT = "speeds"
@@ -23,10 +24,15 @@ class ForecastSpec:
     interval_minutes: int
     speed_mean: float
     speed_std: float
+    time_of_day: bool = False
+
+    @property
+    def feature_count(self) -> int:
+        return FEATURE_COUNT + 2 * self.time_of_day
 
     @property
     def input_shape(self) -> tuple[int, int, int, int]:
-        return (1, self.history_steps, self.sensor_count, FEATURE_COUNT)
+        return (1, self.history_steps, self.sensor_count, self.feature_count)
 
     @property
     def output_shape(self) -> tuple[int, int, int]:
@@ -48,11 +54,20 @@ def observed_speeds(speeds: np.ndarray) -> np.ndarray:
     return np.isfinite(speeds) & (speeds > MISSING_SPEED)
 
 
-def encode_features(speeds: np.ndarray, spec: ForecastSpec) -> np.ndarray:
+def encode_features(
+    speeds: np.ndarray, spec: ForecastSpec, time_fraction: np.ndarray | None = None
+) -> np.ndarray:
     observed = observed_speeds(speeds)
     standardized = np.zeros_like(speeds, dtype=np.float32)
     standardized[observed] = (speeds[observed] - spec.speed_mean) / spec.speed_std
-    return np.stack((standardized, observed), axis=-1, dtype=np.float32)
+    if not spec.time_of_day:
+        return np.stack((standardized, observed), axis=-1, dtype=np.float32)
+    if time_fraction is None or time_fraction.shape != (len(speeds),):
+        raise ValueError("Provide one local time-of-day fraction per observation.")
+    angle = 2 * np.pi * time_fraction
+    sine = np.broadcast_to(np.sin(angle)[:, None], speeds.shape)
+    cosine = np.broadcast_to(np.cos(angle)[:, None], speeds.shape)
+    return np.stack((standardized, observed, sine, cosine), axis=-1, dtype=np.float32)
 
 
 def read_history(path: Path, spec: ForecastSpec) -> tuple[np.ndarray, datetime]:
@@ -86,7 +101,19 @@ def read_history(path: Path, spec: ForecastSpec) -> tuple[np.ndarray, datetime]:
             raise ValueError(
                 "CSV timestamps must be consecutive at the configured interval."
             )
-    return encode_features(np.asarray(rows, dtype=np.float32), spec)[None], times[-1]
+    time_fraction = None
+    if spec.time_of_day:
+        elapsed = [
+            time - time.replace(hour=0, minute=0, second=0, microsecond=0)
+            for time in times
+        ]
+        time_fraction = np.asarray(
+            [delta.total_seconds() / SECONDS_PER_DAY for delta in elapsed]
+        )
+    return (
+        encode_features(np.asarray(rows, dtype=np.float32), spec, time_fraction)[None],
+        times[-1],
+    )
 
 
 def write_speeds(

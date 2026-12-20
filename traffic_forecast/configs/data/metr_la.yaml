@@ -4,6 +4,7 @@ archive_path: data/metr-la.zip
 sensor_count: 207
 history_steps: 12
 horizon_steps: 6
+time_of_day: false
 interval_minutes: 5
 train_fraction: 0.7
 validation_fraction: 0.1

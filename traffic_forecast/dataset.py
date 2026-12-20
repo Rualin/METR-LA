@@ -9,6 +9,7 @@ from zipfile import ZipFile
 import numpy as np
 
 from traffic_forecast.features import (
+    SECONDS_PER_DAY,
     ForecastSpec,
     encode_features,
     observed_speeds,
@@ -16,6 +17,7 @@ from traffic_forecast.features import (
 )
 
 SPEED_CHANNEL = 0
+TIME_CHANNEL = 1
 SAMPLE_END = datetime(2012, 6, 1, 8, 0)
 PARTITIONS = ("train", "validation", "test")
 
@@ -25,6 +27,7 @@ class Windows:
     speeds: np.ndarray
     inputs: np.ndarray
     spec: ForecastSpec
+    time_fraction: np.ndarray
 
     def __len__(self) -> int:
         return len(self.speeds) - self.spec.history_steps - self.spec.horizon_steps + 1
@@ -33,12 +36,8 @@ class Windows:
         boundary = index + self.spec.history_steps
         end = boundary + self.spec.horizon_steps
         features = self.inputs[index:boundary]
-        targets = self.speeds[boundary:end]
-        observed = observed_speeds(targets)
-        standardized = np.zeros_like(targets)
-        standardized[observed] = (
-            targets[observed] - self.spec.speed_mean
-        ) / self.spec.speed_std
+        standardized = self.inputs[boundary:end, :, 0]
+        observed = self.inputs[boundary:end, :, 1].astype(bool)
         return features, standardized, observed
 
 
@@ -46,15 +45,23 @@ class Windows:
 class Dataset:
     spec: ForecastSpec
     adjacency: np.ndarray
+    reverse_adjacency: np.ndarray
     splits: dict[str, Windows]
     medians: np.ndarray
 
 
+def normalize_adjacency(adjacency: np.ndarray) -> np.ndarray:
+    weights = adjacency.copy()
+    np.fill_diagonal(weights, 1.0)
+    weights /= weights.sum(axis=1, keepdims=True)
+    return weights
+
+
 def read_dataset(path: Path, config) -> Dataset:
     with ZipFile(path) as archive:
-        speeds = np.load(BytesIO(archive.read("node_values.npy")), allow_pickle=False)[
-            :, :, SPEED_CHANNEL
-        ].astype(np.float32)
+        values = np.load(BytesIO(archive.read("node_values.npy")), allow_pickle=False)
+        speeds = values[:, :, SPEED_CHANNEL].astype(np.float32)
+        time_fraction = values[:, 0, TIME_CHANNEL]
         adjacency = np.load(
             BytesIO(archive.read("adj_mat.npy")), allow_pickle=False
         ).astype(np.float32)
@@ -68,7 +75,8 @@ def read_dataset(path: Path, config) -> Dataset:
     validation_end = int(
         len(speeds) * (config.train_fraction + config.validation_fraction)
     )
-    parts = np.split(speeds, [train_end, validation_end])
+    boundaries = [train_end, validation_end]
+    parts = np.split(speeds, boundaries)
     minimum_steps = config.history_steps + config.horizon_steps
     if any(len(part) < minimum_steps for part in parts):
         raise ValueError("Every partition must contain at least one full window.")
@@ -95,23 +103,37 @@ def read_dataset(path: Path, config) -> Dataset:
         config.interval_minutes,
         float(observed.mean(dtype=np.float64)),
         std,
+        config.time_of_day,
     )
 
-    np.fill_diagonal(adjacency, 1.0)
-    adjacency /= adjacency.sum(axis=1, keepdims=True)
     splits = {
-        name: Windows(part, encode_features(part, spec), spec)
-        for name, part in zip(PARTITIONS, parts, strict=True)
+        name: Windows(part, encode_features(part, spec, clock), spec, clock)
+        for name, part, clock in zip(
+            PARTITIONS, parts, np.split(time_fraction, boundaries), strict=True
+        )
     }
-    return Dataset(spec, adjacency, splits, medians)
+    return Dataset(
+        spec,
+        normalize_adjacency(adjacency),
+        normalize_adjacency(adjacency.T),
+        splits,
+        medians,
+    )
 
 
 def write_example(data: Dataset, path: Path) -> None:
     spec = data.spec
-    speed = data.splits["test"].speeds[: spec.history_steps]
+    test = data.splits["test"]
+    speed = test.speeds[: spec.history_steps]
     step = timedelta(minutes=spec.interval_minutes)
+    end = SAMPLE_END
+    if spec.time_of_day:
+        clock_seconds = round(
+            test.time_fraction[spec.history_steps - 1] * SECONDS_PER_DAY
+        )
+        end = end.replace(hour=0, minute=0) + timedelta(seconds=clock_seconds)
     timestamps = [
-        SAMPLE_END - offset * step for offset in range(spec.history_steps - 1, -1, -1)
+        end - offset * step for offset in range(spec.history_steps - 1, -1, -1)
     ]
     write_speeds(
         path, spec, timestamps, np.where(observed_speeds(speed), speed, np.nan)
