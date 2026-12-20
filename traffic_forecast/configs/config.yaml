@@ -1,0 +1,6 @@
+defaults:
+  - data: metr_la
+  - model: temporal_graph
+  - train: default
+  - serving: default
+  - _self_
