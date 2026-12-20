@@ -56,6 +56,13 @@ uv run --no-sync pre-commit run --all-files
 uv sync --locked --extra train --extra cuda
 ```
 
+Если на диске с клоном мало места, в PowerShell можно разместить CUDA-окружение на диске C. Задайте переменную в том же терминале перед командами `uv sync` и `uv run`.
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'metr-la-traffic-forecast-venv'
+uv sync --locked --extra train --extra cuda
+```
+
 Для CLI-инференса достаточно `uv sync --locked --no-dev` и папки с экспортированной моделью. В среде обучения закреплены прямые и транзитивные зависимости в `uv.lock`.
 
 Архив версионируется через DVC. `prepare`, `train` и `infer` при отсутствии локального файла вызывают `dvc pull`. При первом запуске из нового клона с пустым хранилищем пакет скачивает архив, проверяет SHA-256, добавляет его в кэш и размещает в локальном DVC-хранилище `.dvc-storage/`. В Git хранится указатель `data/metr-la.zip.dvc`. [Команда DVC pull](https://dvc.org/doc/command-reference/pull)
@@ -81,3 +88,66 @@ uv run --no-sync traffic-forecast train --model graph train.accelerator=gpu
 `train` без флагов оценивает persistence, обучает временную и графовую модели и сравнивает их на валидации и тесте. Конфиги данных, модели, обучения и инференса входят в устанавливаемый пакет. Переопределения Hydra передаются как `группа.параметр=значение`. [Hydra](https://hydra.cc/docs/intro/)
 
 Лучшие контрольные точки сохраняются в `artifacts/temporal.ckpt` и `artifacts/graph.ckpt`. Каждый общий запуск пишет отдельную папку `plots/<время запуска>/` с итоговым CSV, журналами эпох, конфигурацией, версией кода и тремя графиками. Графики показывают тренировочную потерю, валидационную потерю и валидационную MAE в милях в час. MLflow получает метрики, параметры, Git commit ID и графики. [MLflow Tracking](https://mlflow.org/docs/latest/ml/tracking/)
+
+### Результаты контрольного запуска
+
+Обе нейросети обучены на RTX 3060 Laptop с начальными настройками проекта и `seed=42`. Ниже тестовые ошибки в милях в час.
+
+| Модель                         |   MAE |  RMSE | MAE через 15 мин | MAE через 30 мин |
+| ------------------------------ | ----: | ----: | ---------------: | ---------------: |
+| Последнее измерение            | 3,567 | 6,639 |            3,491 |            4,190 |
+| Временная CNN                  | 3,183 | 6,353 |            3,099 |            3,810 |
+| Временная CNN с графовым слоем | 3,150 | 6,221 |            3,070 |            3,774 |
+
+## Production preparation
+
+После обучения графовой модели экспортируйте ONNX. Если параметры данных менялись при обучении, передайте те же переопределения при экспорте.
+
+```bash
+uv run --no-sync traffic-forecast export-onnx
+```
+
+Команда сохраняет `model.onnx` и `metadata.json` в `artifacts/forecast/` и создаёт структуру репозитория моделей в `artifacts/triton/`. Проверка сравнивает прогнозы PyTorch и ONNX Runtime на окне из DVC-архива.
+
+Чтобы собрать TensorRT engine на подходящей NVIDIA GPU, установите дополнительную группу и запустите экспорт. Сборка использует фиксированный размер входа из ONNX. Затем команда проверяет прогноз движка через CUDA и сохраняет `artifacts/forecast/model.plan`. Собирайте движок в окружении, где он будет использоваться. [Матрица совместимости TensorRT](https://docs.nvidia.com/deeplearning/tensorrt/latest/getting-started/support-matrix.html)
+
+```bash
+uv sync --locked --extra train --extra cuda --extra tensorrt
+uv run --no-sync traffic-forecast export-tensorrt
+```
+
+## Infer
+
+`prepare` может извлечь окно реальных скоростей из тестовой части DVC-архива. Архив NumPy хранит порядок отсчётов, поэтому CSV-пример снабжается демонстрационной шкалой времени. Для своих данных укажите последовательные отметки измерений.
+
+```bash
+uv run --no-sync traffic-forecast prepare --example artifacts/example.csv
+uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output artifacts/predictions.csv
+```
+
+### Triton Inference Server
+
+После экспорта ONNX выполните команду из корня проекта в Linux или в оболочке с доступом к Docker с Linux-контейнерами. ONNX-модель в Triton выполняется на CPU.
+
+```bash
+docker run --rm -p 8000:8000 --mount "type=bind,source=$PWD/artifacts/triton,target=/models,readonly" nvcr.io/nvidia/tritonserver:25.04-py3 tritonserver --model-repository=/models
+```
+
+Клиент выполняет тот же препроцессинг и записывает прогноз в том же формате.
+
+```bash
+uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output artifacts/triton-predictions.csv --triton-url http://127.0.0.1:8000
+```
+
+### MLflow Serving
+
+Этот вариант запускается непосредственно в Python-окружении с `--extra train`. Экспорт выводит путь к новой папке модели. Подставьте его в команду запуска сервера.
+
+```bash
+uv run --no-sync traffic-forecast export-mlflow
+uv run --no-sync mlflow models serve -m <путь-к-модели> --env-manager local --host 127.0.0.1 --port 5001
+```
+
+```bash
+uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output artifacts/mlflow-predictions.csv --mlflow-url http://127.0.0.1:5001
+```

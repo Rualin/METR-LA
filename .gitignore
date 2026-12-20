@@ -226,6 +226,13 @@ __marimo__/
 
 # METR-LA data storage and generated results
 /artifacts/
+*.csv
+*.h5
+*.npy
+*.npz
+*.ckpt
+*.onnx
+*.plan
 /plots/*
 !/plots/.gitignore
 /.dvc-storage/

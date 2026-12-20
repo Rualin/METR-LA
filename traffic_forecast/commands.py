@@ -75,5 +75,86 @@ def train(root: Path, model: str, overrides: tuple[str, ...]) -> None:
     click.echo(f"Results: {results}")
 
 
+@main.command("export-onnx")
+@click.option(
+    "--checkpoint", default="artifacts/graph.ckpt", type=click.Path(path_type=Path)
+)
+@click.argument("overrides", nargs=-1)
+@click.pass_obj
+def export_onnx(root: Path, checkpoint: Path, overrides: tuple[str, ...]) -> None:
+    """Build the ONNX bundle and Triton model repository."""
+    from traffic_forecast.exporting import export_bundle
+
+    config = compose_config(overrides)
+    archive = ensure_dataset(root, config.data)
+    bundle = export_bundle(root, root / checkpoint, archive, config)
+    click.echo(f"ONNX bundle: {bundle}")
+
+
+@main.command("export-tensorrt")
+@click.argument("overrides", nargs=-1)
+@click.pass_obj
+def export_tensorrt(root: Path, overrides: tuple[str, ...]) -> None:
+    """Build a TensorRT engine from ONNX and compare predictions on CUDA."""
+    from traffic_forecast.exporting import export_engine
+
+    config = compose_config(overrides)
+    archive = ensure_dataset(root, config.data)
+    engine = export_engine(root, archive, config)
+    click.echo(f"TensorRT engine: {engine}")
+
+
+@main.command("export-mlflow")
+@click.argument("overrides", nargs=-1)
+@click.pass_obj
+def export_mlflow(root: Path, overrides: tuple[str, ...]) -> None:
+    """Build an MLflow Serving bundle from the exported ONNX model."""
+    from traffic_forecast.exporting import export_mlflow_bundle
+
+    config = compose_config(overrides)
+    path = export_mlflow_bundle(root, config.serving)
+    click.echo(f"MLflow bundle: {path}")
+
+
+@main.command()
+@click.option("--input", "input_path", type=click.Path(path_type=Path), required=True)
+@click.option("--output", type=click.Path(path_type=Path), required=True)
+@click.option(
+    "--triton-url", help="Triton server base URL, e.g. http://localhost:8000."
+)
+@click.option(
+    "--mlflow-url", help="MLflow Serving base URL, e.g. http://localhost:5001."
+)
+@click.argument("overrides", nargs=-1)
+@click.pass_obj
+def infer(
+    root: Path,
+    input_path: Path,
+    output: Path,
+    triton_url: str | None,
+    mlflow_url: str | None,
+    overrides: tuple[str, ...],
+) -> None:
+    """Forecast traffic speeds for the next six timestamps."""
+    from traffic_forecast.inference import predict
+
+    if triton_url and mlflow_url:
+        raise click.UsageError("Choose only one serving endpoint.")
+    config = compose_config(overrides)
+    ensure_dataset(root, config.data)
+    try:
+        predict(
+            root,
+            root / input_path,
+            root / output,
+            config.serving,
+            triton_url,
+            mlflow_url,
+        )
+    except (OSError, ValueError) as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"Forecast: {root / output}")
+
+
 if __name__ == "__main__":
     main()

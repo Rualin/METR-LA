@@ -1,6 +1,7 @@
 """Train both neural architectures and evaluate them against persistence."""
 
 import csv
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -143,6 +144,7 @@ def save_plots(run_dir: Path, histories: dict[str, Path]) -> list[Path]:
 
 
 def train_models(root: Path, archive: Path, config, selection: str) -> Path:
+    os.environ.setdefault("MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT", "true")
     torch.set_num_threads(config.train.cpu_threads)
     commit = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=root, text=True

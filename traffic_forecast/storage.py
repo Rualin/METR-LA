@@ -41,6 +41,31 @@ def dvc(root: Path, *arguments: str) -> subprocess.CompletedProcess:
     )
 
 
+def seed_storage(root: Path, pointer: str) -> None:
+    descriptor = root / pointer
+    expected = descriptor.read_bytes()
+    result = dvc(root, "commit", pointer)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+    written = descriptor.read_bytes()
+    if expected.splitlines() != written.splitlines():
+        raise ValueError(f"Unexpected change to the versioned DVC pointer {pointer}.")
+    if written != expected:
+        # DVC can rewrite the pointer using native line endings on Windows.
+        with NamedTemporaryFile(dir=descriptor.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(expected)
+                stream.close()
+                temporary.replace(descriptor)
+            finally:
+                stream.close()
+                temporary.unlink(missing_ok=True)
+    result = dvc(root, "push", pointer)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+
+
 def ensure_dataset(root: Path, config) -> Path:
     archive = root / config.archive_path
     if not archive.is_file():
@@ -53,9 +78,6 @@ def ensure_dataset(root: Path, config) -> Path:
                 config.archive_sha256,
                 config.download_timeout,
             )
-            for arguments in (("add", config.archive_path), ("push", pointer)):
-                result = dvc(root, *arguments)
-                if result.returncode:
-                    raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+            seed_storage(root, pointer)
     verify_archive(archive, config.archive_sha256)
     return archive
