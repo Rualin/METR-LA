@@ -61,7 +61,7 @@ def read_dataset(path: Path, config) -> Dataset:
     with ZipFile(path) as archive:
         values = np.load(BytesIO(archive.read("node_values.npy")), allow_pickle=False)
         speeds = values[:, :, SPEED_CHANNEL].astype(np.float32)
-        time_fraction = values[:, 0, TIME_CHANNEL]
+        time_fraction = values[:, 0, TIME_CHANNEL].copy()
         adjacency = np.load(
             BytesIO(archive.read("adj_mat.npy")), allow_pickle=False
         ).astype(np.float32)
