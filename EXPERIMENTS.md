@@ -58,7 +58,8 @@
 Для варианта с наименьшей ошибкой запустите команду с нужным seed. Для сравнения используйте 42, 43 и 44.
 
 ```bash
-uv run --no-sync traffic-forecast train --model graph data.time_of_day=true model.bidirectional=true train.batch_size=32 train.seed=42 train.patience=35 "train.evaluation_splits=[validation]" train.checkpoint_dir=artifacts/accuracy-reproduction
+source .venv/bin/activate
+traffic-forecast train --model graph data.time_of_day=true model.bidirectional=true train.batch_size=32 train.seed=42 train.patience=35 "train.evaluation_splits=[validation]" train.checkpoint_dir=artifacts/accuracy-reproduction
 ```
 
 Для варианта с более ровной кривой задайте `train.batch_size=64` и `train.lr_plateau_patience=2`. У модели с временем суток CSV должен содержать местное время Лос-Анджелеса в `timestamp`. Из него этап препроцессинга вычисляет два календарных признака.

@@ -54,12 +54,10 @@ git clone https://github.com/Rualin/METR-LA.git
 cd METR-LA
 ```
 
-Остальные команды выполняются из корня клона. uv создаст виртуальное окружение `.venv` и установит зависимости из `uv.lock`. Для обучения на CPU и проверки качества кода выполните следующие команды.
+Остальные команды выполняются из корня клона. uv создаст виртуальное окружение `.venv` и установит зависимости из `uv.lock`. Выберите один вариант установки. Для обучения на CPU выполните следующую команду.
 
 ```bash
 uv sync --locked --extra train --extra cpu
-uv run --no-sync pre-commit install
-uv run --no-sync pre-commit run --all-files
 ```
 
 Для обучения на NVIDIA установите драйвер, совместимый с CUDA 12.6, и выберите соответствующую сборку PyTorch. Hydra позволяет явно задать `train.accelerator=cpu` или `train.accelerator=gpu`. По умолчанию Lightning выбирает устройство автоматически. [PyTorch в uv](https://docs.astral.sh/uv/guides/integration/pytorch/)
@@ -69,24 +67,59 @@ nvidia-smi
 uv sync --locked --extra train --extra cuda
 ```
 
-Для отдельного окружения локального ONNX-инференса достаточно `uv sync --locked --no-dev` и файлов `model.onnx` и `metadata.json` в папке экспортированной модели. В `uv.lock` закреплены прямые и транзитивные зависимости.
+После установки активируйте окружение и проверьте доступность команд проекта. Extra `train` устанавливает MLflow, Lightning и библиотеки экспорта модели. Активируйте `.venv` в каждом новом терминале, где выполняете Python-команды проекта.
 
-Архив версионируется через DVC. `prepare`, `train` и `infer` при отсутствии локального файла вызывают `dvc pull`. При первом запуске из нового клона с пустым хранилищем пакет скачивает архив, проверяет SHA-256, добавляет его в кэш и размещает в локальном DVC-хранилище `.dvc-storage/`. В Git хранится указатель `data/metr-la.zip.dvc`. [Команда DVC pull](https://dvc.org/doc/command-reference/pull)
+```bash
+source .venv/bin/activate
+traffic-forecast --help
+dvc --version
+mlflow --version
+pre-commit install
+pre-commit run --all-files
+```
+
+Если команда `mlflow` отсутствует, повторите выбранную выше команду `uv sync` с extra `train` и активируйте окружение.
+
+Для отдельного окружения локального ONNX-инференса достаточно `uv sync --locked --no-dev`, активации `.venv` и файлов `model.onnx` и `metadata.json` в папке экспортированной модели. В `uv.lock` закреплены прямые и транзитивные зависимости.
+
+### Загрузка данных
+
+Архив версионируется через DVC. В Git хранится указатель `data/metr-la.zip.dvc`, а хранилище `.dvc-storage/` локально для каждого клона. При первом запуске оно пустое, поэтому начните с `prepare`. Команда пытается восстановить архив через DVC, при необходимости скачивает его из открытого источника, проверяет SHA-256 и заполняет локальное DVC-хранилище.
+
+```bash
+traffic-forecast prepare
+dvc status -c
+dvc pull
+```
+
+После первого заполнения хранилища `dvc pull` восстанавливает версионируемый архив. Если архив уже присутствует, но DVC сообщает об отсутствующих объектах, после успешного `traffic-forecast prepare` выполните следующие команды.
+
+```bash
+dvc commit data/metr-la.zip.dvc
+dvc push data/metr-la.zip.dvc
+dvc pull
+```
+
+Команды `train` и `infer` также автоматически восстанавливают и проверяют архив при необходимости. [Команда DVC pull](https://dvc.org/doc/command-reference/pull)
 
 ## Train
 
 Если MLflow Tracking ещё не запущен, поднимите его в отдельном терминале из корня репозитория. Адрес `http://127.0.0.1:8080` уже задан в конфигурации.
 
 ```bash
-uv run --no-sync mlflow server --host 127.0.0.1 --port 8080 --backend-store-uri sqlite:///mlflow.db --artifacts-destination ./mlartifacts
+source .venv/bin/activate
+mkdir -p mlartifacts
+mlflow server --host 127.0.0.1 --port 8080 \
+  --backend-store-uri sqlite:///mlflow.db --artifacts-destination ./mlartifacts
 ```
 
 Затем в другом терминале проверьте связь с MLflow, подготовьте данные и запустите весь эксперимент.
 
 ```bash
+source .venv/bin/activate
 curl -fsS http://127.0.0.1:8080/health
-uv run --no-sync traffic-forecast prepare
-uv run --no-sync traffic-forecast train
+traffic-forecast prepare
+traffic-forecast train
 ```
 
 Команда `prepare` восстанавливает архив и проверяет хронологические разбиения. Предобработка (маска пропусков, нормализация и формирование окон) выполняется в коде обучения автоматически. `train` без флагов оценивает persistence, обучает временную и графовую модели и сравнивает их на валидации и тесте.
@@ -94,9 +127,9 @@ uv run --no-sync traffic-forecast train
 Отдельные методы и переопределения Hydra можно запускать следующими командами.
 
 ```bash
-uv run --no-sync traffic-forecast train --model persistence
-uv run --no-sync traffic-forecast train --model temporal train.max_epochs=10
-uv run --no-sync traffic-forecast train --model graph train.accelerator=cpu
+traffic-forecast train --model persistence
+traffic-forecast train --model temporal train.max_epochs=10
+traffic-forecast train --model graph train.accelerator=cpu
 ```
 
 В окружении с extra `cuda` можно запустить графовую модель с `train.accelerator=gpu`. Конфиги данных, модели, обучения и инференса входят в устанавливаемый пакет. Переопределения Hydra передаются как `группа.параметр=значение`. [Hydra](https://hydra.cc/docs/intro/)
@@ -120,7 +153,7 @@ uv run --no-sync traffic-forecast train --model graph train.accelerator=cpu
 После обучения графовой модели экспортируйте ONNX. Если параметры данных менялись при обучении, передайте те же переопределения при экспорте.
 
 ```bash
-uv run --no-sync traffic-forecast export-onnx
+traffic-forecast export-onnx
 ```
 
 Команда сохраняет `model.onnx` и `metadata.json` в `artifacts/forecast/` и создаёт структуру репозитория моделей в `artifacts/triton/`. ONNX содержит веса, граф и преобразование выхода в мили в час. Препроцессинг CSV использует сохранённые в `metadata.json` статистики нормализации и размерности. Проверка сравнивает прогнозы PyTorch и ONNX Runtime на окне из версионируемого DVC-архива.
@@ -129,7 +162,8 @@ uv run --no-sync traffic-forecast export-onnx
 
 ```bash
 uv sync --locked --extra train --extra cuda --extra tensorrt
-uv run --no-sync traffic-forecast export-tensorrt
+source .venv/bin/activate
+traffic-forecast export-tensorrt
 ```
 
 ## Infer
@@ -137,8 +171,8 @@ uv run --no-sync traffic-forecast export-tensorrt
 `prepare` может извлечь окно реальных скоростей из тестовой части DVC-архива. Архив NumPy хранит порядок отсчётов, поэтому CSV-пример снабжается демонстрационной шкалой времени. Для своих данных укажите последовательные отметки измерений.
 
 ```bash
-uv run --no-sync traffic-forecast prepare --example artifacts/example.csv
-uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output artifacts/predictions.csv
+traffic-forecast prepare --example artifacts/example.csv
+traffic-forecast infer --input artifacts/example.csv --output artifacts/predictions.csv
 ```
 
 ### Triton Inference Server
@@ -154,8 +188,9 @@ docker run --rm -p 127.0.0.1:8000:8000 \
 В другом терминале проверьте готовность модели и запустите клиент, который выполняет тот же препроцессинг и записывает прогноз в том же формате.
 
 ```bash
+source .venv/bin/activate
 curl -fsS http://127.0.0.1:8000/v2/models/traffic_forecast/ready
-uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output artifacts/triton-predictions.csv --triton-url http://127.0.0.1:8000
+traffic-forecast infer --input artifacts/example.csv --output artifacts/triton-predictions.csv --triton-url http://127.0.0.1:8000
 ```
 
 В контрольном прогоне проверены конфигурация и HTTP-клиент Triton с имитацией серверного ответа.
@@ -165,15 +200,17 @@ uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output a
 Этот вариант запускается непосредственно в Python-окружении с `--extra train`. После успешного экспорта ONNX сохраните путь к MLflow-модели из вывода команды в переменную и запустите сервер.
 
 ```bash
-model_dir=$(uv run --no-sync traffic-forecast export-mlflow | sed -n 's/^MLflow bundle: //p')
-uv run --no-sync mlflow models serve -m "$model_dir" --env-manager local --host 127.0.0.1 --port 5001
+source .venv/bin/activate
+model_dir=$(traffic-forecast export-mlflow | sed -n 's/^MLflow bundle: //p')
+mlflow models serve -m "$model_dir" --env-manager local --host 127.0.0.1 --port 5001
 ```
 
 В отдельном терминале выполните HTTP-инференс.
 
 ```bash
+source .venv/bin/activate
 curl -fsS http://127.0.0.1:5001/ping
-uv run --no-sync traffic-forecast infer --input artifacts/example.csv --output artifacts/mlflow-predictions.csv --mlflow-url http://127.0.0.1:5001
+traffic-forecast infer --input artifacts/example.csv --output artifacts/mlflow-predictions.csv --mlflow-url http://127.0.0.1:5001
 ```
 
 В контрольном прогоне ответ MLflow Serving совпал с локальным ONNX-инференсом.
