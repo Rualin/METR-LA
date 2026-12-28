@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+
+# Build and virtual environments
+build/
+dist/
+.eggs/
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Local caches and development files
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Data and training artifacts
+/artifacts/
+*.csv
+*.h5
+*.npy
+*.npz
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.plan
+/plots/*
+!/plots/.gitignore
+/.dvc-storage/
+
+# Local experiment tracking
+/mlruns/
+/mlartifacts/
+/mlflow.db*
+/lightning_logs/

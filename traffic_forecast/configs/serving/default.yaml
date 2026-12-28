@@ -1,0 +1,9 @@
+bundle_dir: artifacts/forecast
+triton_repo: artifacts/triton
+mlflow_dir: artifacts/mlflow
+model_name: traffic_forecast
+opset: 17
+workspace_mib: 512
+parity_atol: 0.001
+parity_rtol: 0.0001
+request_timeout: 30
