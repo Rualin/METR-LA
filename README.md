@@ -42,13 +42,15 @@
 
 ## Setup
 
-Целевое окружение — Ubuntu 24.04 LTS (x86-64), Python 3.12 и Bash. Установите Git и [uv](https://docs.astral.sh/uv/getting-started/installation/), затем получите исходный код.
+Целевое окружение — Ubuntu 24.04 LTS (x86-64), Python 3.12 и Bash. Установите Git и [uv](https://docs.astral.sh/uv/getting-started/installation/) версии 0.14.0, с которой создан и проверен lock-файл, затем получите исходный код.
 
 ```bash
 sudo apt update
 sudo apt install -y git curl ca-certificates
-curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
+hash -r
+uv --version
 uv python install 3.12
 git clone https://github.com/Rualin/METR-LA.git
 cd METR-LA
@@ -67,7 +69,7 @@ nvidia-smi
 uv sync --locked --extra train --extra cuda
 ```
 
-После установки активируйте окружение и проверьте доступность команд проекта. Extra `train` устанавливает MLflow, Lightning и библиотеки экспорта модели. Активируйте `.venv` в каждом новом терминале, где выполняете Python-команды проекта.
+Продолжайте после успешного завершения `uv sync`. Extra `train` устанавливает MLflow, Lightning и библиотеки экспорта модели. Активируйте `.venv` в каждом новом терминале, где выполняете Python-команды проекта, и проверьте доступность команд.
 
 ```bash
 source .venv/bin/activate
@@ -78,7 +80,7 @@ pre-commit install
 pre-commit run --all-files
 ```
 
-Если команда `mlflow` отсутствует, повторите выбранную выше команду `uv sync` с extra `train` и активируйте окружение.
+Если `mlflow` отсутствует, проверьте вывод `uv --version` и успешность установки. Для CPU команда `uv sync --locked --extra train --extra cpu && source .venv/bin/activate` устанавливает и активирует всё окружение обучения. Для NVIDIA замените `cpu` на `cuda`. При ошибке `--locked` проверьте версию uv и наличие актуальных `pyproject.toml` и `uv.lock` из Git. Используйте команды напрямую из активированного окружения.
 
 Для отдельного окружения локального ONNX-инференса достаточно `uv sync --locked --no-dev`, активации `.venv` и файлов `model.onnx` и `metadata.json` в папке экспортированной модели. В `uv.lock` закреплены прямые и транзитивные зависимости.
 
@@ -92,12 +94,26 @@ dvc status -c
 dvc pull
 ```
 
-После первого заполнения хранилища `dvc pull` восстанавливает версионируемый архив. Если архив уже присутствует, но DVC сообщает об отсутствующих объектах, после успешного `traffic-forecast prepare` выполните следующие команды.
+После первого заполнения хранилища `dvc pull` восстанавливает версионируемый архив.
+
+Если при скачивании возникает ошибка `Network is unreachable`, проверьте доступ к источнику. Можно попробовать загрузить архив по IPv4 и проверить его контрольную сумму перед размещением в проекте.
 
 ```bash
-dvc commit data/metr-la.zip.dvc
-dvc push data/metr-la.zip.dvc
-dvc pull
+tmp_archive=$(mktemp)
+curl -4 -fL 'https://anl.app.box.com/shared/static/plgsv3te0akmqluiuqva34su60nn93c2' -o "$tmp_archive" &&
+  echo "82319afd4a2ef3327c0551bf0e1f2adb14395a8ecf65cd393d4fe24cf574d34e  $tmp_archive" | sha256sum -c - &&
+  cp "$tmp_archive" data/metr-la.zip
+rm -f "$tmp_archive"
+```
+
+Если источник недоступен с этой машины, скачайте архив на другой машине и перенесите его в `data/metr-la.zip` внутри клона. После ручной загрузки или переноса выполните проверку архива и заполните локальное DVC-хранилище следующими командами. Эти же шаги подходят, если архив уже присутствует, но DVC сообщает об отсутствующих объектах.
+
+```bash
+traffic-forecast prepare &&
+  dvc commit data/metr-la.zip.dvc &&
+  dvc push data/metr-la.zip.dvc &&
+  dvc status -c &&
+  dvc pull
 ```
 
 Команды `train` и `infer` также автоматически восстанавливают и проверяют архив при необходимости. [Команда DVC pull](https://dvc.org/doc/command-reference/pull)

@@ -6,7 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.error import URLError
 from urllib.request import urlopen
+
+import click
 
 
 def verify_archive(path: Path, expected_digest: str) -> None:
@@ -72,12 +75,19 @@ def ensure_dataset(root: Path, config) -> Path:
         pointer = f"{config.archive_path}.dvc"
         result = dvc(root, "pull", pointer)
         if result.returncode or not archive.is_file():
-            download_data(
-                archive,
-                config.archive_url,
-                config.archive_sha256,
-                config.download_timeout,
-            )
+            try:
+                download_data(
+                    archive,
+                    config.archive_url,
+                    config.archive_sha256,
+                    config.download_timeout,
+                )
+            except (URLError, TimeoutError) as error:
+                raise click.ClickException(
+                    f"Cannot download METR-LA from {config.archive_url}: {error}. "
+                    f"Download the original archive on a machine with access and "
+                    f"place it at {archive}. Follow the README data setup steps."
+                ) from error
             seed_storage(root, pointer)
     verify_archive(archive, config.archive_sha256)
     return archive
