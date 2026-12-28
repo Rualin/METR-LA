@@ -1,0 +1,10 @@
+seed: 42
+batch_size: 64
+num_workers: 0
+cpu_threads: 4
+learning_rate: 0.002
+max_epochs: 35
+patience: 7
+accelerator: auto
+tracking_uri: http://127.0.0.1:8080
+experiment: metr-la-traffic-forecast

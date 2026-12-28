@@ -1,0 +1,10 @@
+archive_url: https://anl.app.box.com/shared/static/plgsv3te0akmqluiuqva34su60nn93c2
+archive_sha256: 82319afd4a2ef3327c0551bf0e1f2adb14395a8ecf65cd393d4fe24cf574d34e
+archive_path: data/metr-la.zip
+sensor_count: 207
+history_steps: 12
+horizon_steps: 6
+interval_minutes: 5
+train_fraction: 0.7
+validation_fraction: 0.1
+download_timeout: 60
