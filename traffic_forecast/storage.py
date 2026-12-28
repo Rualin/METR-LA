@@ -51,7 +51,7 @@ def seed_storage(root: Path, pointer: str) -> None:
     if expected.splitlines() != written.splitlines():
         raise ValueError(f"Unexpected change to the versioned DVC pointer {pointer}.")
     if written != expected:
-        # DVC can rewrite the pointer using native line endings on Windows.
+        # Preserve the committed DVC pointer's line endings.
         with NamedTemporaryFile(dir=descriptor.parent, delete=False) as stream:
             temporary = Path(stream.name)
             try:
