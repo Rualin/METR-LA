@@ -3,8 +3,17 @@ batch_size: 64
 num_workers: 0
 cpu_threads: 4
 learning_rate: 0.002
+lr_plateau_patience: null
+lr_plateau_factor: 0.5
+min_learning_rate: 0.00005
+gradient_clip_val: null
+progress_bar: true
 max_epochs: 35
 patience: 7
 accelerator: auto
 tracking_uri: http://127.0.0.1:8080
 experiment: metr-la-traffic-forecast
+run_name: null
+checkpoint_dir: artifacts
+evaluation_splits: [validation, test]
+slow_speed_mph: 40
